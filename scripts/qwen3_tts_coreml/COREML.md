@@ -1,21 +1,36 @@
 # Reproducing the Qwen3-TTS CoreML export
 
 The six components are TextProjector, CodeEmbedder, MultiCodeEmbedder,
-CodeDecoder, MultiCodeDecoder, and SpeechDecoder. The conversion source and
-reference Python runner are distributed alongside each published model bundle.
+CodeDecoder, MultiCodeDecoder, and SpeechDecoder. Use the current
+[converter](convert_coreml.py) and [reference runner](run_coreml.py) with
+the requirements in this directory.
 
 ## Environment
 
-Use Apple Silicon, macOS 15 or later, and Python 3.11. Create a dedicated
-environment and install `requirements-coreml.txt`. `requirements-lock.txt`
-records the complete validated environment for exact dependency reproduction. The pinned PyTorch and
-coremltools versions matter: conversion and state-update behavior can change
-between toolchain versions.
+Use Apple Silicon, macOS 15 or later, and Python 3.11. Run the commands
+below from `scripts/qwen3_tts_coreml` in a fresh virtual environment. If
+`.venv` already exists, choose a new directory. Reusing an old environment
+can leave Gradio, Pillow, and orjson installed.
+
+The local [Qwen wheel builder](qwen_export/build_qwen.py) downloads the pinned
+archive from [Qwen3-TTS PR #360](https://github.com/QwenLM/Qwen3-TTS/pull/360)
+and verifies its SHA-256 checksum before unpacking it. This unreleased
+revision supports Transformers 5. The builder gives the wheel a local
+version and makes Gradio an optional demo dependency, as in
+[PR #402](https://github.com/QwenLM/Qwen3-TTS/pull/402). Qwen's Python
+sources and tokenizer assets are unchanged from the verified archive.
+
+Both [the installer requirements](requirements-coreml.txt) and
+[the complete lockfile](requirements-lock.txt) pin Transformers 5.27.1.
+For exact runtime dependency versions, use `requirements-lock.txt` in
+the install command. Keep the pinned PyTorch and coremltools versions
+together because they affect conversion and state updates.
 
 ```sh
 python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-coreml.txt
+pip check
 ```
 
 ## Export
@@ -55,8 +70,10 @@ has 1024 channels. MultiCodeDecoder includes the trained input projection;
 changing all 1024-valued dimensions to 2048 would produce an incorrect graph.
 CodeDecoder returns the normalized final hidden state used by the upstream
 predictor. MLState caches receive a single write per prediction. SpeechDecoder
-preserves the upstream transformer's sliding attention window; its PyTorch
-wrapper must match the original decoder before conversion proceeds.
+preserves the upstream transformer's sliding attention window. The exporter
+and validator load the 12 Hz tokenizer's `decoder_config` and only the
+`decoder.*` tensors from `model.safetensors`. The audio encoder is unused.
+The PyTorch wrapper must match the upstream decoder before conversion proceeds.
 
 `--max-seq-len` sizes the talker caches and masks together. Positions include
 the complete text/speaker prompt plus autoregressive audio steps. This is a
@@ -104,7 +121,7 @@ for API details and frame limits.
 ## Validation
 
 ```sh
-pytest -q test_coreml_variants.py test_state_writes.py test_coreml_runner.py
+pytest -q test_coreml_dependencies.py test_coreml_variants.py test_state_writes.py test_coreml_runner.py
 for component in TextProjector CodeEmbedder MultiCodeEmbedder CodeDecoder MultiCodeDecoder SpeechDecoder; do
   python validate_coreml.py fixtures --component "$component" --directory bundle --fixtures validation || exit 1
   python validate_coreml.py check --component "$component" --directory bundle --fixtures validation --compute cpu || exit 1
